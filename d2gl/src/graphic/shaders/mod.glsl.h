@@ -151,6 +151,7 @@
     "}"
   "if(u_IsGlide&&texture(u_MaskTexture,(gl_FragCoord.xy-u_Viewport.xy)/u_Viewport.zw).x>.1)"
     "FragColor.w=0.;"
+  "FragColor.w=min(FragColor.w,1.);"
   "for(int i=max(v_TexIds.y,u_OccluderCount-512);i<u_OccluderCount&&FragColor.w>0.;i++)"
     "{"
       "int s=i&511;"

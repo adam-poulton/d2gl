@@ -181,7 +181,9 @@ void main()
 	// them attenuate it by their own opacity. v_TexIds.y is how many were already registered when
 	// this fragment was pushed, so anything earlier than that is skipped. Panel i is held in slot
 	// i % 512, the last 512 of a frame being the ones kept, with four attenuations to a vec4. A
-	// fragment that is already invisible has nothing left to hide.
+	// fragment that is already invisible has nothing left to hide. A glyph's alpha can be past 1,
+	// which the blend clamps, so it is clamped here first for a panel to take its share of 1.
+	FragColor.a = min(FragColor.a, 1.0);
 	for (int i = max(v_TexIds.y, u_OccluderCount - 512); i < u_OccluderCount && FragColor.a > 0.0; i++)
 	{
 		int slot = i & 511;

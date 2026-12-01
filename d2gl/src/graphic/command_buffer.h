@@ -58,13 +58,13 @@ struct GameTexUpdate {
 };
 
 #define MAX_OCCLUDERS 512 // a power of two, matching the ubo_Occluders arrays in mod.glsl
-#define MOD_COVERAGE_CELLS 32 // module content occupancy grid, one bit per cell in a uint32 row
 
-// Opaque/translucent panel backgrounds emitted into the game vertex stream. The module pass is
-// composited after the whole game frame is resolved, so module content submitted *before* one of
-// these panels would otherwise draw on top of it. Each module vertex records how many panels had
-// been registered when it was pushed, and the module shader attenuates fragments that fall inside
-// a panel registered later than that.
+// The solid rectangles in the game vertex stream, opaque or translucent, that module content lies
+// under: panel backgrounds, and whatever else the game or a third-party overlay fills in. The
+// module pass is composited after the whole game frame is resolved, so module content submitted
+// *before* one of these panels would otherwise draw on top of it. Each module vertex records how
+// many panels had been registered when it was pushed, and the module shader attenuates fragments
+// that fall inside a panel registered later than that.
 //
 // Panel number n of a frame lives in slot n % MAX_OCCLUDERS, so a frame with more panels than
 // slots keeps the ones registered last, which are the ones drawn on top.
