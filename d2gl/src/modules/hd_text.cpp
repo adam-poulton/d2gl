@@ -473,6 +473,19 @@ static uint32_t solidRectColor(int draw_mode)
 	return 0x000000FF;
 }
 
+// How opaque the game's own renderer fills a solid rectangle, whatever its colour. D2Glide blends
+// draw modes 0 to 2 at a quarter, a half and three quarters and fills solid in every other mode;
+// D2DDraw blends only modes 1 and 2.
+static uint8_t gameRectAlpha(int draw_mode)
+{
+	switch (draw_mode) {
+		case 0: return ISGLIDE3X() ? 0x40 : 0xFF;
+		case 1: return 0x80;
+		case 2: return 0xC0;
+	}
+	return 0xFF;
+}
+
 bool HDText::drawSolidRect(int left, int top, int right, int bottom, uint32_t color, int draw_mode)
 {
 	if (!isActive())
@@ -481,11 +494,32 @@ bool HDText::drawSolidRect(int left, int top, int right, int bottom, uint32_t co
 	const int width = right - left;
 	const int height = bottom - top;
 
-	if (App.game.screen == GameScreen::Menu) {
-		occludeMenuText(left, top, width, height, color, draw_mode);
-		return false;
-	}
+	if (restyleSolidRect(left, top, width, height, color, draw_mode))
+		return true;
 
+	occludeGameRect(left, top, width, height, draw_mode);
+	return false;
+}
+
+// Every bit of HD text goes through the module pass, which is composited after the whole game
+// frame is resolved, while a rectangle left to the game's renderer lands in the game stream
+// underneath: a tooltip or an open list a third-party overlay fills in a colour of its own, a
+// panel on the menus, a scrim over the screen. Registering it lets the module shader attenuate
+// the text submitted before it by the rectangle's own opacity.
+void HDText::occludeGameRect(int left, int top, int width, int height, int draw_mode)
+{
+	// With the minimap up and the automap off, this stage is drawn into the minimap alone, so the
+	// rectangle is not on screen where it was asked for.
+	if (App.game.draw_stage == DrawStage::Map && modules::MiniMap::Instance().isActive() && !*d2::automap_on)
+		return;
+
+	App.context->addOccluder({ (float)left, (float)top }, { (float)width, (float)height }, gameRectAlpha(draw_mode));
+}
+
+// Draws the black rectangles d2gl has a look of its own for, and swallows the ones it draws
+// something else in place of. False leaves the rectangle to the game's renderer.
+bool HDText::restyleSolidRect(int left, int top, int width, int height, uint32_t color, int draw_mode)
+{
 	if (App.game.screen != GameScreen::InGame)
 		return false;
 
@@ -526,10 +560,9 @@ bool HDText::drawSolidRect(int left, int top, int right, int bottom, uint32_t co
 	if (draw_mode == 1 && height == 16 && (left == 11 || left == 10 || (*d2::screen_shift == SCREENPANEL_LEFT && left == App.game.size.x / 2 + 10))) // message bg
 		return true;
 
-	// Only restyle the draw modes below. D2's DrawMode enum ends at 7 (DRAWMODE_HIGHLIGHT);
-	// 6 (DRAWMODE_TRANSHIGHLIGHT) brightens rather than darkens, so forcing it to opaque black
-	// would be wrong, and anything above 8 is not a mode any known caller uses. Leave those to
-	// the native path instead of silently blackening them.
+	// Only restyle the draw modes below. D2's DrawMode enum ends at 7 (DRAWMODE_HIGHLIGHT), and
+	// anything above 8 is not a mode any known caller uses. Those and 6 are left to the game,
+	// which fills a rectangle solid in every mode past 2.
 	if (draw_mode == 6 || draw_mode > 8)
 		return false;
 
@@ -553,7 +586,7 @@ bool HDText::drawSolidRect(int left, int top, int right, int bottom, uint32_t co
 		// The panel now sits in the game pass, below everything the module pass draws. Register it
 		// so module content submitted before it is attenuated by the panel's opacity instead of
 		// floating on top of it.
-		App.context->addOccluder({ (float)left, (float)top }, { (float)width, (float)height }, bg_color);
+		App.context->addOccluder({ (float)left, (float)top }, { (float)width, (float)height }, bg_color & 0xFF);
 		return true;
 	}
 
@@ -571,28 +604,6 @@ bool HDText::drawSolidRect(int left, int top, int right, int bottom, uint32_t co
 	App.context->pushObject(m_object_bg);
 
 	return true;
-}
-
-// Every bit of text on the menus goes through the HD (module) pass, which is composited after the
-// whole game frame is resolved, so a panel a third-party overlay draws through D2Gfx lands in the
-// game stream underneath and is shown through by every label it covers. In a game the panel
-// backgrounds this module intercepts register themselves as occluders when they are emitted into
-// that stream; a menu fill is not restyled, so nothing else would register it.
-void HDText::occludeMenuText(int left, int top, int width, int height, uint32_t color, int draw_mode)
-{
-	if (color != 0) // only the black fills panel chrome is built from
-		return;
-
-	// Mode 6 brightens rather than darkens, and nothing above 8 is a mode a known caller uses, so
-	// there is no opacity to attenuate text by.
-	if (draw_mode == 6 || draw_mode > 8)
-		return;
-
-	// A fill spanning the screen is a backdrop or a letterbox bar rather than a panel.
-	if (width >= (int)App.game.size.x || height >= (int)App.game.size.y)
-		return;
-
-	App.context->addOccluder({ (float)left, (float)top }, { (float)width, (float)height }, solidRectColor(draw_mode));
 }
 
 uint32_t HDText::getNormalTextWidth(const wchar_t* str, const int n_chars)

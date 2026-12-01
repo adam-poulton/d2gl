@@ -743,7 +743,7 @@ void Context::beginFrame()
 	m_vertices_late.ptr = m_vertices_late.data[0].data();
 
 	m_occluders.count = 0;
-	memset(m_mod_coverage, 0, sizeof(m_mod_coverage));
+	m_mod_coverage.reset(App.game.size);
 
 	m_frame.vertex_count = 0;
 	m_frame.drawcall_count = 0;
@@ -907,7 +907,7 @@ void Context::pushObject(const std::unique_ptr<Object>& object)
 	// Delaying a push is about draw order within the module pass, not about z-order against the
 	// game pass: a delayed object still belongs under any panel the game draws after it.
 	const uint16_t occluder_index = (uint16_t)m_occluders.count;
-	markModCoverage(object->getPosition(), object->getSize());
+	m_mod_coverage.mark(object->getPosition(), object->getSize());
 
 	VertexMod* dst = m_delay_push ? m_vertices_late.ptr : m_vertices_mod.ptr;
 	memcpy(dst, vertices, sizeof(VertexMod) * 4);
@@ -924,16 +924,20 @@ void Context::pushObject(const std::unique_ptr<Object>& object)
 	m_frame.vertex_count += 4;
 }
 
-void Context::addOccluder(glm::vec2 pos, glm::vec2 size, uint32_t color)
+void Context::addOccluder(glm::vec2 pos, glm::vec2 size, uint8_t alpha)
 {
-	const uint8_t alpha = color & 0xFF;
 	if (!alpha || m_occluders.count == UINT16_MAX) // a module vertex holds the count in 16 bits
 		return;
 
 	// An occluder only ever attenuates module content pushed before it, so one covering none is
 	// dead weight.
-	if (!coversModContent(pos, size))
+	if (!m_mod_coverage.overlaps(pos, size))
 		return;
+
+	// An opaque panel hides all of what is under it, which leaves nothing there for a later panel
+	// to be registered over.
+	if (alpha == 0xFF)
+		m_mod_coverage.clear(pos, size);
 
 	static bool overflow_reported = false;
 	if (m_occluders.count == MAX_OCCLUDERS && !overflow_reported) {
@@ -955,41 +959,6 @@ void Context::addOccluder(glm::vec2 pos, glm::vec2 size, uint32_t color)
 	m_occluders.count++;
 }
 
-glm::ivec4 Context::coverageCells(glm::vec2 pos, glm::vec2 size)
-{
-	const glm::vec2 cell = glm::vec2(App.game.size) / (float)MOD_COVERAGE_CELLS;
-	const glm::vec2 end = pos + size;
-
-	return {
-		glm::clamp((int)glm::floor(pos.x / cell.x), 0, MOD_COVERAGE_CELLS - 1),
-		glm::clamp((int)glm::floor(pos.y / cell.y), 0, MOD_COVERAGE_CELLS - 1),
-		glm::clamp((int)glm::floor(end.x / cell.x), 0, MOD_COVERAGE_CELLS - 1),
-		glm::clamp((int)glm::floor(end.y / cell.y), 0, MOD_COVERAGE_CELLS - 1),
-	};
-}
-
-void Context::markModCoverage(glm::vec2 pos, glm::vec2 size)
-{
-	const auto cells = coverageCells(pos, size);
-	const uint32_t mask = (uint32_t)(((uint64_t)1 << (cells.z - cells.x + 1)) - 1) << cells.x;
-
-	for (int row = cells.y; row <= cells.w; row++)
-		m_mod_coverage[row] |= mask;
-}
-
-bool Context::coversModContent(glm::vec2 pos, glm::vec2 size)
-{
-	const auto cells = coverageCells(pos, size);
-	const uint32_t mask = (uint32_t)(((uint64_t)1 << (cells.z - cells.x + 1)) - 1) << cells.x;
-
-	for (int row = cells.y; row <= cells.w; row++) {
-		if (m_mod_coverage[row] & mask)
-			return true;
-	}
-
-	return false;
-}
-
 void Context::addPanelOccluders()
 {
 	if (App.game.screen != GameScreen::InGame || *d2::screen_shift == SCREENPANEL_NONE)
@@ -997,15 +966,15 @@ void Context::addPanelOccluders()
 
 	// The game's own left/right panels are cell blits that go straight into the game vertex stream
 	// during this stage, so nothing registers them the way HDText::drawSolidRect registers the
-	// backgrounds it intercepts. Without an occluder, module content pushed during World/Map/HUD -
+	// rectangles it intercepts. Without an occluder, module content pushed during World/Map/HUD -
 	// the automap stat lines third-party overlays draw down the screen edge, among others - keeps
 	// floating over a panel that natively covers it.
 	const glm::vec2 size = { (float)App.game.size.x / 2.0f, (float)App.game.size.y };
 
 	if (*d2::screen_shift & SCREENPANEL_LEFT)
-		addOccluder({ 0.0f, 0.0f }, size, 0x000000FF);
+		addOccluder({ 0.0f, 0.0f }, size, 0xFF);
 	if (*d2::screen_shift & SCREENPANEL_RIGHT)
-		addOccluder({ size.x, 0.0f }, size, 0x000000FF);
+		addOccluder({ size.x, 0.0f }, size, 0xFF);
 }
 
 void Context::appendDelayedObjects()
