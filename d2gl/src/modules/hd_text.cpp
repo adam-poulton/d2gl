@@ -132,6 +132,7 @@ HDText::HDText()
 void HDText::reset()
 {
 	m_masking = false;
+	m_framed_text.pending = false;
 	m_map_text_line = 1;
 	m_is_player_dead = d2::isUnitDead(d2::getPlayerUnit());
 }
@@ -306,13 +307,46 @@ bool HDText::drawFramedText(const wchar_t* str, int x, int y, uint32_t color, ui
 		}
 	}
 
+	// The game's own drawFramedText keeps the last text it is given and draws it when D2Win
+	// flushes it, on top of every panel drawn in between, the control panel included. Drawing it
+	// here instead would put the panels the game draws after this call over it.
+	m_framed_text.str = str;
+	m_framed_text.pos = { x, y };
+	m_framed_text.color = color;
+	m_framed_text.centered = centered;
+	m_framed_text.text_height = m_last_text_height;
+	m_framed_text.is_item = unit && unit->dwType == d2::UnitType::Item;
+	m_framed_text.pending = true;
+
+	return true;
+}
+
+// Runs when D2Win flushes its framed text, and again as the cursor is drawn, for text given after
+// the flush or on a version with no flush hook.
+void HDText::flushFramedText()
+{
+	if (!m_framed_text.pending)
+		return;
+
+	m_framed_text.pending = false;
+	if (isActive())
+		drawFramedBox(m_framed_text);
+}
+
+void HDText::drawFramedBox(const FramedText& text)
+{
+	const wchar_t* str = text.str.c_str();
+	const int x = text.pos.x;
+	const int y = text.pos.y;
+	const uint32_t centered = text.centered;
+
 	float font_size;
 	int line_count = 0;
 	auto font = getFont(1);
-	const auto text_color = g_text_colors.at(getColor(color));
+	const auto text_color = g_text_colors.at(getColor(text.color));
 	glm::vec2 pos, padding, box_size, size;
 
-	if (unit && unit->dwType == d2::UnitType::Item) {
+	if (text.is_item) {
 		font = getFont(16);
 		size = font->getTextSize(str);
 		line_count = font->getLineCount();
@@ -354,12 +388,12 @@ bool HDText::drawFramedText(const wchar_t* str, int x, int y, uint32_t color, ui
 				case d2::ItemQuality::Magic: border_color = 0x1D1D31DD; break;
 			}
 
-			pos.y = mid_y > cursor_y ? (float)(y - m_last_text_height) + 3.0f : (float)y - box_size.y;
+			pos.y = mid_y > cursor_y ? (float)(y - text.text_height) + 3.0f : (float)y - box_size.y;
 			m_object_bg->setColor(border_color, 2);
 		} else {
 			// TODO: center skill hover text
 			if (line_count > 2)
-				pos.y = mid_y > cursor_y ? (float)(y - m_last_text_height) : (float)y - box_size.y;
+				pos.y = mid_y > cursor_y ? (float)(y - text.text_height) : (float)y - box_size.y;
 			m_object_bg->setColor(m_border_color, 2);
 		}
 	}
@@ -377,7 +411,6 @@ bool HDText::drawFramedText(const wchar_t* str, int x, int y, uint32_t color, ui
 	else if (pos.y < margin)
 		pos.y = margin;
 
-	App.context->toggleDelayPush(true);
 	m_object_bg->setPosition(pos);
 	m_object_bg->setSize(box_size);
 	m_object_bg->setColor(m_bg_color, 1);
@@ -389,9 +422,6 @@ bool HDText::drawFramedText(const wchar_t* str, int x, int y, uint32_t color, ui
 	font->setMasking(false);
 	font->setAlign(TextAlign::Center);
 	font->drawText(str, pos + padding, text_color, true);
-	App.context->toggleDelayPush(false);
-
-	return true;
 }
 
 bool HDText::drawRectangledText(const wchar_t* str, int x, int y, uint32_t rect_transparency, uint32_t color)

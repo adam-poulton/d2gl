@@ -714,6 +714,7 @@ void Context::onStageChange()
 			flushVertices();
 			setVertexFlagW(10);
 			appendDelayedObjects();
+			modules::HDText::Instance().flushFramedText();
 			modules::HDCursor::Instance().draw();
 			break;
 	}

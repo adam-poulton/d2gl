@@ -100,6 +100,9 @@ takeScreenShot_t takeScreenShot = (takeScreenShot_t)getProc((DLL_D2WIN), (-10168
 drawNormalText_t drawNormalText = (drawNormalText_t)getProc((DLL_D2WIN), (-10117), (-10117), (-10020), (-10064), (-10001), (-10150), (-10076), (0x102320));
 drawNormalTextEx_t drawNormalTextEx = (drawNormalTextEx_t)getProc((DLL_D2WIN), (-10118), (-10118), (-10006), (-10043), (-10157), (-10096), (-10084), (0x102360));
 drawFramedText_t drawFramedText = (drawFramedText_t)getProc((DLL_D2WIN), (-10129), (-10129), (-10118), (-10039), (-10031), (-10085), (-10137), (0x102280));
+// drawFramedText only copies its text into a buffer, which this draws once a frame, after
+// D2Client's panels and control panel. unit_hover_patch lands inside it. Its 1.14d address is unknown.
+flushFramedText_t flushFramedText = isVer(V_114d) ? nullptr : (flushFramedText_t)getProc((DLL_D2WIN), (-10124), (-10124), (-10175), (-10037), (-10201), (-10110), (-10124), ());
 drawRectangledText_t drawRectangledText = (drawRectangledText_t)getProc((DLL_D2WIN), (-10132), (-10132), (-10009), (-10103), (-10082), (-10013), (-10078), (0x1023B0));
 getNormalTextWidth_t getNormalTextWidth = (getNormalTextWidth_t)getProc((DLL_D2WIN), (-10121), (-10121), (-10034), (-10128), (-10132), (-10028), (-10150), (0x101820));
 getNormalTextNWidth_t getNormalTextNWidth = (getNormalTextNWidth_t)getProc((DLL_D2WIN), (-10122), (-10122), (-10015), (-10111), (-10041), (-10055), (-10148), (0x1017D0));
@@ -248,6 +251,8 @@ void initHooks()
 	DetourAttach(&(PVOID&)drawNormalText, drawNormalTextHooked);
 	DetourAttach(&(PVOID&)drawNormalTextEx, drawNormalTextExHooked);
 	DetourAttach(&(PVOID&)drawFramedText, drawFramedTextHooked);
+	if (flushFramedText)
+		DetourAttach(&(PVOID&)flushFramedText, flushFramedTextHooked);
 	DetourAttach(&(PVOID&)drawRectangledText, drawRectangledTextHooked);
 	DetourAttach(&(PVOID&)getNormalTextWidth, getNormalTextWidthHooked);
 	DetourAttach(&(PVOID&)getNormalTextNWidth, getNormalTextNWidthHooked);
@@ -279,6 +284,8 @@ void destroyHooks()
 	DetourDetach(&(PVOID&)drawNormalText, drawNormalTextHooked);
 	DetourDetach(&(PVOID&)drawNormalTextEx, drawNormalTextExHooked);
 	DetourDetach(&(PVOID&)drawFramedText, drawFramedTextHooked);
+	if (flushFramedText)
+		DetourDetach(&(PVOID&)flushFramedText, flushFramedTextHooked);
 	DetourDetach(&(PVOID&)drawRectangledText, drawRectangledTextHooked);
 	DetourDetach(&(PVOID&)getNormalTextWidth, getNormalTextWidthHooked);
 	DetourDetach(&(PVOID&)getNormalTextNWidth, getNormalTextNWidthHooked);
