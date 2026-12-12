@@ -38,6 +38,16 @@ struct HoveredUnit {
 	uint32_t color = 0;
 };
 
+struct FramedText {
+	std::wstring str;
+	glm::ivec2 pos = { 0, 0 };
+	uint32_t color = 0;
+	uint32_t centered = 0;
+	uint32_t text_height = 0; // getFramedTextSize's answer for str, which the game asks for first
+	bool is_item = false;
+	bool pending = false;
+};
+
 class HDText {
 	std::map<uint8_t, std::unique_ptr<Font>> m_fonts;
 	std::unique_ptr<Object> m_object_bg;
@@ -61,6 +71,7 @@ class HDText {
 	int m_cur_level_no = 0;
 
 	HoveredUnit m_hovered_unit;
+	FramedText m_framed_text;
 
 	const uint32_t m_bg_color = 0x000000CC;
 	const uint32_t m_border_color = 0x222222DD;
@@ -87,6 +98,7 @@ public:
 
 	bool drawText(const wchar_t* str, int x, int y, uint32_t color, uint32_t centered, uint32_t trans_lvl = 5);
 	bool drawFramedText(const wchar_t* str, int x, int y, uint32_t color, uint32_t centered);
+	void flushFramedText();
 	bool drawRectangledText(const wchar_t* str, int x, int y, uint32_t rect_transparency, uint32_t color);
 	bool drawSolidRect(int left, int top, int right, int bottom, uint32_t color, int draw_mode);
 
@@ -113,6 +125,7 @@ public:
 	static void drawItemQuantity(bool draw, int x = 0, int y = 0);
 
 private:
+	void drawFramedBox(const FramedText& text);
 	bool restyleSolidRect(int left, int top, int width, int height, uint32_t color, int draw_mode);
 	void occludeGameRect(int left, int top, int width, int height, int draw_mode);
 
