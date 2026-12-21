@@ -67,12 +67,51 @@ int WINAPI ShowCursor(BOOL bShow)
 	return bShow ? 1 : -1;
 }
 
+// The game moves the cursor itself (a side panel opening or closing shifts it by a quarter of the
+// screen), and the move comes back as a WM_MOUSEMOVE. The two mappings below are exact inverses in
+// integer arithmetic so that trip lands on the game pixel it started from: with any rounding error
+// the cursor creeps a pixel each time.
+static int clientToGameAxis(int client, int offset, uint32_t viewport, uint32_t game)
+{
+	if (!viewport)
+		return 0;
+
+	const int64_t pos = glm::max(client - offset, 0);
+	return (int)glm::min<int64_t>(pos * game / viewport, game);
+}
+
+// The first client pixel that clientToGameAxis maps to `pos`. When the viewport is smaller than the
+// game no client pixel may map to `pos`, but a second round trip then stays where the first ended.
+static int gameToClientAxis(int pos, int offset, uint32_t viewport, uint32_t game)
+{
+	if (!game)
+		return offset;
+
+	const int64_t clamped = glm::max(pos, 0);
+	return offset + (int)((clamped * viewport + game - 1) / game);
+}
+
+static glm::ivec2 clientToGame(int x, int y)
+{
+	return {
+		clientToGameAxis(x, App.viewport.offset.x, App.viewport.size.x, App.game.size.x),
+		clientToGameAxis(y, App.viewport.offset.y, App.viewport.size.y, App.game.size.y),
+	};
+}
+
+static glm::ivec2 gameToClient(int x, int y)
+{
+	return {
+		glm::min(gameToClientAxis(x, App.viewport.offset.x, App.viewport.size.x, App.game.size.x), (int)App.window.size.x),
+		glm::min(gameToClientAxis(y, App.viewport.offset.y, App.viewport.size.y, App.game.size.y), (int)App.window.size.y),
+	};
+}
+
 BOOL WINAPI SetCursorPos(int X, int Y)
 {
 	if (App.hwnd && App.cursor.locked) {
-		POINT pt = { (LONG)((float)X * App.cursor.scale.x), (LONG)((float)Y * App.cursor.scale.y) };
-		pt.x += App.viewport.offset.x;
-		pt.y += App.viewport.offset.y;
+		const glm::ivec2 client = gameToClient(X, Y);
+		POINT pt = { client.x, client.y };
 
 		return BOOL(ClientToScreen(App.hwnd, &pt) && SetCursorPos_Og(pt.x, pt.y));
 	}
@@ -91,14 +130,8 @@ BOOL WINAPI SetWindowPos(HWND hWnd, HWND hWndInsertAfter, int X, int Y, int cx, 
 LRESULT WINAPI SendMessageA(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam)
 {
 	if (App.hwnd == hWnd && Msg == WM_MOUSEMOVE) {
-		int x = GET_X_LPARAM(lParam);
-		int y = GET_Y_LPARAM(lParam);
-
-		x = glm::max((int)glm::round((x + App.viewport.offset.x * App.cursor.unscale.x) * App.cursor.scale.x), 0);
-		y = glm::max((int)glm::round((y + App.viewport.offset.y * App.cursor.unscale.y) * App.cursor.scale.y), 0);
-		x = glm::min(x, (int)App.window.size.x);
-		y = glm::min(y, (int)App.window.size.y);
-		lParam = MAKELPARAM(x, y);
+		const glm::ivec2 client = gameToClient(GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam));
+		lParam = MAKELPARAM(client.x, client.y);
 	}
 	return SendMessageA_Og(hWnd, Msg, wParam, lParam);
 }
@@ -163,12 +196,9 @@ static void releaseHeldButtons(HWND hWnd)
 	if (!held_buttons)
 		return;
 
-	auto cursor_pos = d2::getCursorPos();
-	cursor_pos.x = glm::max((int)glm::round((cursor_pos.x + App.viewport.offset.x * App.cursor.unscale.x) * App.cursor.scale.x), 0);
-	cursor_pos.y = glm::max((int)glm::round((cursor_pos.y + App.viewport.offset.y * App.cursor.unscale.y) * App.cursor.scale.y), 0);
-	cursor_pos.x = glm::min(cursor_pos.x, (int)App.window.size.x);
-	cursor_pos.y = glm::min(cursor_pos.y, (int)App.window.size.y);
-	const LPARAM xy = MAKELPARAM(cursor_pos.x, cursor_pos.y);
+	const glm::ivec2 game_pos = d2::getCursorPos();
+	const glm::ivec2 client = gameToClient(game_pos.x, game_pos.y);
+	const LPARAM xy = MAKELPARAM(client.x, client.y);
 
 	if (held_buttons & 0x1)
 		SendMessage(hWnd, WM_LBUTTONUP, 0, xy);
@@ -362,18 +392,12 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 			if (!App.cursor.unlock && !App.cursor.locked)
 				return 0;
 
-			int x = GET_X_LPARAM(lParam);
-			int y = GET_Y_LPARAM(lParam);
-
-			x = (int)((float)glm::max(x - App.viewport.offset.x, 0) * App.cursor.unscale.x);
-			y = (int)((float)glm::max(y - App.viewport.offset.y, 0) * App.cursor.unscale.y);
-			x = glm::min(x, (int)App.game.size.x);
-			y = glm::min(y, (int)App.game.size.y);
+			const glm::ivec2 game_pos = clientToGame(GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam));
 
 			if (!trackMouseButton(uMsg))
 				return 0;
 
-			lParam = MAKELPARAM(x, y);
+			lParam = MAKELPARAM(game_pos.x, game_pos.y);
 
 			modules::HDCursor::Instance().mouseProc(uMsg);
 			break;
@@ -486,9 +510,6 @@ void setWindowMetrics()
 	App.game.tex_size.y = App.game.size.y <=  512 ?  512 : App.game.size.y <= 1024 ? 1024 : App.game.size.y <= 2048 ? 2048 : App.game.size.y <= 4096 ? 4096 : App.game.size.y;
 	App.game.tex_scale = glm::vec2((float)App.game.size.x / App.game.tex_size.x, (float)App.game.size.y / App.game.tex_size.y);
 	// clang-format off
-
-	App.cursor.scale = { (float)App.viewport.size.x / App.game.size.x, (float)App.viewport.size.y / App.game.size.y };
-	App.cursor.unscale = { (float)App.game.size.x / App.viewport.size.x, (float)App.game.size.y / App.viewport.size.y };
 }
 
 static bool isForegroundWindow()
