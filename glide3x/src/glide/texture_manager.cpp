@@ -18,22 +18,19 @@
 
 #include "pch.h"
 #include "texture_manager.h"
+#include "helpers.h"
 
 namespace d2gl {
 
-GlideTexture g_glide_texture;
-
-TextureManager::TextureManager(const SubTextureCounts& size_counts)
-	: m_size_counts(size_counts)
+TextureManager::TextureManager(uint32_t memory_size, const SubTextureCounts& size_counts)
+	: m_memory(new uint8_t[memory_size]), m_addresses(memory_size / GLIDE_TEX_ALIGN)
 {
 	uint16_t tex_start = 0;
 
 	for (auto& size_count : size_counts) {
 		auto size = size_count.first;
 		auto count = size_count.second;
-
 		uint16_t div = 512 / size;
-		uint16_t tex_count = count * div * div;
 
 		uint8_t shift = 0;
 		switch (size) {
@@ -44,89 +41,112 @@ TextureManager::TextureManager(const SubTextureCounts& size_counts)
 			case 128: shift = 1; break;
 		}
 
-		m_data.insert({ size, {} });
-		m_data[size].sub_texure_info.assign(tex_count + 1, { 0 });
-		m_data[size].tex_count = tex_count;
-		m_data[size].available.reserve(tex_count);
-		m_data[size].cache.reserve(tex_count);
+		auto& data = m_data[size];
+		data.sub_textures.reserve(count * div * div);
 
 		for (uint16_t i = 0; i < count; i++) {
-			uint16_t n = i * div * div;
-			uint16_t tex_num = tex_start + i;
-
 			for (uint16_t y = 0; y < div; y++) {
-				uint16_t ny = y * div;
-
-				for (uint16_t x = 0; x < div; x++) {
-					uint16_t ix = n + ny + x + 1;
-
-					m_data[size].sub_texure_info[ix].tex_num = tex_num;
-					m_data[size].sub_texure_info[ix].offset = { x * size, y * size };
-					m_data[size].sub_texure_info[ix].shift = shift;
-
-					m_data[size].available[ix] = true;
-				}
+				for (uint16_t x = 0; x < div; x++)
+					data.sub_textures.push_back({ shift, (uint16_t)(tex_start + i), { x * size, y * size } });
 			}
 		}
+
+		data.available.reserve(data.sub_textures.size());
+		for (const auto& sub_texture : data.sub_textures)
+			data.available.push_back(&sub_texture);
 
 		tex_start += count;
 	}
 }
 
-const SubTextureInfo* TextureManager::getSubTextureInfo(uint32_t address, uint16_t size, uint16_t width, uint16_t height, uint32_t frame_count)
+void TextureManager::download(uint32_t address, const void* data, uint32_t data_size, uint32_t frame_count)
 {
-	if (g_glide_texture.hash.find(address) == g_glide_texture.hash.end())
+	memcpy(m_memory.get() + address, data, data_size);
+	const uint32_t hash = helpers::hash(data, data_size);
+
+	auto& texture = m_addresses[address / GLIDE_TEX_ALIGN];
+	if (texture.downloaded && texture.hash == hash)
+		return;
+
+	release(address, frame_count);
+	texture.hash = hash;
+	texture.downloaded = true;
+}
+
+const SubTextureInfo* TextureManager::placeTexture(uint32_t address, uint16_t size, uint16_t width, uint16_t height, uint32_t frame_count)
+{
+	auto& texture = m_addresses[address / GLIDE_TEX_ALIGN];
+	if (!texture.downloaded)
 		return nullptr;
 
-	auto hash = g_glide_texture.hash[address];
-	auto& data = m_data[size];
+	release(address, frame_count);
+	reclaimRetired(frame_count);
 
-	if (data.cache.find(address) == data.cache.end())
-		data.cache.insert({ address, { frame_count } });
-	auto& cache = data.cache[address];
+	// The game can bring back a texture it replaced earlier in the frame.
+	const auto retired = std::find_if(m_retired.begin(), m_retired.end(), [&](const RetiredSubTexture& r) {
+		return r.address == address && r.hash == texture.hash && r.size == size;
+	});
 
-	if (cache.last_used_frame != frame_count) {
-		for (auto it = cache.items.begin(); it != cache.items.end();) {
-			if ((*it).first != hash) {
-				data.available[(*it).second] = true;
-				it = cache.items.erase(it);
-			} else
-				it++;
-		}
-		cache.last_used_frame = frame_count;
-	}
-
-	if (cache.items.find(hash) == cache.items.end()) {
-		if (data.available.begin() == data.available.end())
+	if (retired != m_retired.end()) {
+		texture.sub_texture = retired->sub_texture;
+		m_retired.erase(retired);
+	} else {
+		auto& available = m_data[size].available;
+		if (available.empty())
 			return nullptr;
 
-		const auto id = data.available.begin()->first;
-		const SubTextureInfo* texture_info = &data.sub_texure_info[id];
-		const auto command_buffer = App.context->getCommandBuffer();
+		texture.sub_texture = available.back();
+		available.pop_back();
 
-		command_buffer->textureUpdate(g_glide_texture.memory + address, texture_info->tex_num, { width, height }, texture_info->offset);
-
-		cache.items.insert({ hash, id });
-		data.available.erase(id);
-
-		return texture_info;
+		App.context->getCommandBuffer()->textureUpdate(m_memory.get() + address, texture.sub_texture->tex_num, { width, height }, texture.sub_texture->offset);
 	}
 
-	return &data.sub_texure_info[cache.items[hash]];
+	texture.size = size;
+	texture.last_used_frame = frame_count;
+	return texture.sub_texture;
+}
+
+// Parts an address from its sub texture, which is free at once unless this frame has used it.
+void TextureManager::release(uint32_t address, uint32_t frame_count)
+{
+	auto& texture = m_addresses[address / GLIDE_TEX_ALIGN];
+	if (!texture.sub_texture)
+		return;
+
+	reclaimRetired(frame_count);
+
+	if (texture.last_used_frame == frame_count)
+		m_retired.push_back({ address, texture.hash, texture.size, texture.sub_texture });
+	else
+		m_data[texture.size].available.push_back(texture.sub_texture);
+
+	texture.sub_texture = nullptr;
+}
+
+// Frees what earlier frames retired.
+void TextureManager::reclaimRetired(uint32_t frame_count)
+{
+	if (m_retired_frame == frame_count)
+		return;
+
+	for (const auto& retired : m_retired)
+		m_data[retired.size].available.push_back(retired.sub_texture);
+
+	m_retired.clear();
+	m_retired_frame = frame_count;
 }
 
 void TextureManager::clearCache()
 {
-	for (auto& size_count : m_size_counts) {
-		auto size = size_count.first;
-		auto& data = m_data[size];
+	for (auto& texture : m_addresses)
+		texture.sub_texture = nullptr;
 
-		for (auto& cache : data.cache) {
-			for (auto& item : cache.second.items) {
-				data.available[item.second] = true;
-			}
-		}
-		data.cache.clear();
+	m_retired.clear();
+
+	for (auto& [size, data] : m_data) {
+		data.available.clear();
+		for (const auto& sub_texture : data.sub_textures)
+			data.available.push_back(&sub_texture);
 	}
 }
 
