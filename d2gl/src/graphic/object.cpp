@@ -17,6 +17,7 @@
 */
 
 #include "pch.h"
+#include "half_float.h"
 #include "object.h"
 
 namespace d2gl {
@@ -37,18 +38,18 @@ Object::Object(glm::vec2 position, glm::vec2 size)
 void Object::setPosition(glm::vec2 position)
 {
 	m_position = position;
-	m_vertices[0].position = { glm::detail::toFloat16(m_position.x), glm::detail::toFloat16(m_position.y) };
-	m_vertices[1].position = { glm::detail::toFloat16(m_position.x + m_size.x), glm::detail::toFloat16(m_position.y) };
-	m_vertices[2].position = { glm::detail::toFloat16(m_position.x + m_size.x), glm::detail::toFloat16(m_position.y + m_size.y) };
-	m_vertices[3].position = { glm::detail::toFloat16(m_position.x), glm::detail::toFloat16(m_position.y + m_size.y) };
+	m_vertices[0].position = { toHalf(m_position.x), toHalf(m_position.y) };
+	m_vertices[1].position = { toHalf(m_position.x + m_size.x), toHalf(m_position.y) };
+	m_vertices[2].position = { toHalf(m_position.x + m_size.x), toHalf(m_position.y + m_size.y) };
+	m_vertices[3].position = { toHalf(m_position.x), toHalf(m_position.y + m_size.y) };
 }
 
 void Object::setSize(glm::vec2 size)
 {
 	m_size = size;
-	m_vertices[1].position.x = glm::detail::toFloat16(m_position.x + m_size.x);
-	m_vertices[2].position = { glm::detail::toFloat16(m_position.x + m_size.x), glm::detail::toFloat16(m_position.y + m_size.y) };
-	m_vertices[3].position.y = glm::detail::toFloat16(m_position.y + m_size.y);
+	m_vertices[1].position.x = toHalf(m_position.x + m_size.x);
+	m_vertices[2].position = { toHalf(m_position.x + m_size.x), toHalf(m_position.y + m_size.y) };
+	m_vertices[3].position.y = toHalf(m_position.y + m_size.y);
 }
 
 void Object::setTexCoord(glm::vec4 tex_coord)
@@ -93,7 +94,7 @@ void Object::setFlags(uint8_t x, uint8_t y, uint8_t z, uint8_t w)
 
 void Object::setExtra(glm::vec2 extra)
 {
-	m_vertices[0].extra = { glm::detail::toFloat16(extra.x), glm::detail::toFloat16(extra.y) };
+	m_vertices[0].extra = { toHalf(extra.x), toHalf(extra.y) };
 	m_vertices[1].extra = m_vertices[0].extra;
 	m_vertices[2].extra = m_vertices[0].extra;
 	m_vertices[3].extra = m_vertices[0].extra;
