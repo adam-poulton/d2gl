@@ -40,7 +40,6 @@ class Wrapper {
 
 public:
 	Wrapper();
-	~Wrapper();
 
 	void onBufferClear();
 	void onBufferSwap();

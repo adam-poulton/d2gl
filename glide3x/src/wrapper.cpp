@@ -30,15 +30,8 @@ std::unique_ptr<Wrapper> GlideWrapper;
 Wrapper::Wrapper()
 	: ctx(App.context.get())
 {
-	g_glide_texture.memory = new uint8_t[GLIDE_TEX_MEMORY * GLIDE_MAX_NUM_TMU];
-
 	SubTextureCounts sub_texture_counts = { { 256, 256 }, { 128, 154 }, { 64, 64 }, { 32, 32 }, { 16, 5 }, { 8, 1 } };
-	m_texture_manager = std::make_unique<TextureManager>(sub_texture_counts);
-}
-
-Wrapper::~Wrapper()
-{
-	delete[] g_glide_texture.memory;
+	m_texture_manager = std::make_unique<TextureManager>(GLIDE_TEX_MEMORY * GLIDE_MAX_NUM_TMU, sub_texture_counts);
 }
 
 void Wrapper::onBufferClear()
@@ -193,9 +186,7 @@ void Wrapper::grTexSource(GrChipID_t tmu, FxU32 start_address, GrTexInfo* info)
 	uint32_t size = Wrapper::getTexSize(info, width, height);
 	start_address += GLIDE_TEX_MEMORY * tmu;
 
-	const auto frame_index = ctx->getFrameIndex();
-	const auto frame_count = ctx->getFrameCount();
-	const auto sub_tex_info = m_texture_manager->getSubTextureInfo(start_address, size, width, height, frame_count);
+	const auto sub_tex_info = m_texture_manager->getSubTextureInfo(start_address, size, width, height, ctx->getFrameCount());
 	if (sub_tex_info) {
 		ctx->setVertexTexNum({ sub_tex_info->tex_num, 0 });
 		ctx->setVertexOffset(sub_tex_info->offset);
@@ -206,11 +197,10 @@ void Wrapper::grTexSource(GrChipID_t tmu, FxU32 start_address, GrTexInfo* info)
 void Wrapper::grTexDownloadMipMap(GrChipID_t tmu, FxU32 start_address, GrTexInfo* info)
 {
 	uint32_t width, height;
-	uint32_t size = Wrapper::getTexSize(info, width, height);
+	Wrapper::getTexSize(info, width, height);
 	start_address += GLIDE_TEX_MEMORY * tmu;
 
-	memcpy(g_glide_texture.memory + start_address, info->data, width * height);
-	g_glide_texture.hash[start_address] = helpers::hash(info->data, width * height);
+	m_texture_manager->download(start_address, info->data, width * height, ctx->getFrameCount());
 }
 
 void Wrapper::grTexDownloadTable(void* data)
@@ -319,7 +309,7 @@ FxU32 Wrapper::grGet(FxU32 pname, FxI32& params)
 	switch (pname) {
 		case GR_MAX_TEXTURE_SIZE: params = 256; break;
 		case GR_MAX_TEXTURE_ASPECT_RATIO: params = 3; break;
-		case GR_TEXTURE_ALIGN: params = 256; break;
+		case GR_TEXTURE_ALIGN: params = GLIDE_TEX_ALIGN; break;
 		case GR_NUM_BOARDS: params = 1; break;
 		case GR_NUM_FB: params = 1; break;
 		case GR_NUM_TMU: params = GLIDE_MAX_NUM_TMU; break;

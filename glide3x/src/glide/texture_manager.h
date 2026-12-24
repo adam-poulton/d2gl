@@ -22,45 +22,73 @@
 
 namespace d2gl {
 
+// What every address of a texture is a multiple of. The game is told so by grGet.
+#define GLIDE_TEX_ALIGN 256
+
 struct SubTextureInfo {
 	uint8_t shift;
 	uint16_t tex_num;
 	glm::vec<2, uint16_t> offset;
 };
 
-struct TextureCache {
-	uint32_t last_used_frame = 0;
-	std::unordered_map<uint32_t, uint16_t> items;
-};
-
 struct TextureManagerData {
-	uint16_t tex_count = 0;
-	std::vector<SubTextureInfo> sub_texure_info;
-	std::unordered_map<uint16_t, bool> available;
-	std::unordered_map<uint32_t, TextureCache> cache;
+	std::vector<SubTextureInfo> sub_textures;
+	std::vector<const SubTextureInfo*> available;
 };
 
 typedef std::vector<std::pair<uint16_t, uint16_t>> SubTextureCounts;
 
-struct GlideTexture {
-	uint8_t* memory = nullptr;
-	std::map<uint32_t, uint32_t> hash;
+// An address in the game's texture memory, and the sub texture that holds a copy of what is there.
+struct TextureAddress {
+	uint32_t hash = 0;
+	const SubTextureInfo* sub_texture = nullptr;
+	uint32_t last_used_frame = 0;
+	uint16_t size = 0;
+	bool downloaded = false;
 };
 
-extern GlideTexture g_glide_texture;
+struct RetiredSubTexture {
+	uint32_t address;
+	uint32_t hash;
+	uint16_t size;
+	const SubTextureInfo* sub_texture;
+};
 
 class TextureManager {
+	std::unique_ptr<uint8_t[]> m_memory;
+	std::vector<TextureAddress> m_addresses;
 	std::map<uint16_t, TextureManagerData> m_data;
-	SubTextureCounts m_size_counts;
+
+	// A frame's textures are all uploaded before any of it is drawn, so a sub texture the frame has
+	// used already keeps its content until the next one, even when the game replaces the texture.
+	std::vector<RetiredSubTexture> m_retired;
+	uint32_t m_retired_frame = 0;
 
 public:
-	TextureManager(const SubTextureCounts& size_counts);
+	TextureManager(uint32_t memory_size, const SubTextureCounts& size_counts);
 	~TextureManager() = default;
 
-	inline size_t getUsage(uint16_t size) { return m_data[size].tex_count - m_data[size].available.size(); }
+	inline size_t getUsage(uint16_t size) { return m_data[size].sub_textures.size() - m_data[size].available.size(); }
 
-	const SubTextureInfo* getSubTextureInfo(uint32_t address, uint16_t size, uint16_t width, uint16_t height, uint32_t frame_count);
+	void download(uint32_t address, const void* data, uint32_t data_size, uint32_t frame_count);
+
+	// Called for nearly every image the game draws, almost always for a texture that is in place.
+	inline const SubTextureInfo* getSubTextureInfo(uint32_t address, uint16_t size, uint16_t width, uint16_t height, uint32_t frame_count)
+	{
+		auto& texture = m_addresses[address / GLIDE_TEX_ALIGN];
+		if (!texture.sub_texture || texture.size != size)
+			return placeTexture(address, size, width, height, frame_count);
+
+		texture.last_used_frame = frame_count;
+		return texture.sub_texture;
+	}
+
 	void clearCache();
+
+private:
+	const SubTextureInfo* placeTexture(uint32_t address, uint16_t size, uint16_t width, uint16_t height, uint32_t frame_count);
+	void release(uint32_t address, uint32_t frame_count);
+	void reclaimRetired(uint32_t frame_count);
 };
 
 }
