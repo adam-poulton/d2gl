@@ -110,12 +110,8 @@ void Wrapper::grDrawVertexArray(FxU32 mode, FxU32 count, void** pointers)
 {
 	if (mode == GR_TRIANGLE_STRIP) {
 		const auto offset = modules::MotionPrediction::Instance().getGlobalOffset();
-		for (FxU32 i = 0; i < count - 2; i += 2) {
-			ctx->pushVertex((const GlideVertex*)pointers[i + 0], { -0.0001f, -0.0001f }, offset);
-			ctx->pushVertex((const GlideVertex*)pointers[i + 1], { +0.0001f, -0.0001f }, offset);
-			ctx->pushVertex((const GlideVertex*)pointers[i + 3], { +0.0001f, +0.0001f }, offset);
-			ctx->pushVertex((const GlideVertex*)pointers[i + 2], { -0.0001f, +0.0001f }, offset);
-		}
+		for (FxU32 i = 0; i < count - 2; i += 2)
+			ctx->pushQuad((const GlideVertex* const*)&pointers[i], offset);
 	} else {
 		for (FxU32 i = 0; i < count; i++)
 			ctx->pushVertex((const GlideVertex*)pointers[i]);
@@ -126,7 +122,7 @@ void Wrapper::grDrawVertexArrayContiguous(FxU32 mode, FxU32 count, void* pointer
 {
 	const auto offset = modules::MotionPrediction::Instance().getGlobalOffsetPerspective();
 	for (FxU32 i = 0; i < count; i++)
-		ctx->pushVertex(&((const GlideVertex*)pointers)[i], { 0.0f, 0.0f }, offset);
+		ctx->pushVertex(&((const GlideVertex*)pointers)[i], offset);
 }
 
 void Wrapper::grAlphaBlendFunction(GrAlphaBlendFnc_t rgb_df)

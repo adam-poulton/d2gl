@@ -189,7 +189,9 @@ public:
 	inline void bindFrameBuffer(const std::unique_ptr<FrameBuffer>& framebuffer, bool clear = true) { framebuffer->bind(clear); }
 	inline void bindPipeline(const std::unique_ptr<Pipeline>& pipeline, uint32_t index = 0) { pipeline->bind(index); }
 
-	void pushVertex(const GlideVertex* vertex, glm::vec2 fix = { 0.0f, 0.0f }, glm::ivec2 offset = { 0, 0 });
+	void pushVertex(const GlideVertex* vertex, glm::ivec2 offset = { 0, 0 });
+	// A quad given as Glide gives a triangle strip: two corners of one edge, then the two across.
+	void pushQuad(const GlideVertex* const* strip, glm::ivec2 offset);
 	bool pushFlatQuad(glm::vec2 pos, glm::vec2 size, uint32_t color);
 	void flushVertices();
 	void drawQuad(int8_t flag_x = 0, int8_t flag_y = 0, int16_t tex_id = 0);

@@ -50,6 +50,7 @@
     <ClInclude Include="$(MSBuildThisFileDirectory)src\d2\stubs.h" />
     <ClInclude Include="$(MSBuildThisFileDirectory)src\graphic\context.h" />
     <ClInclude Include="$(MSBuildThisFileDirectory)src\graphic\frame_buffer.h" />
+    <ClInclude Include="$(MSBuildThisFileDirectory)src\graphic\half_float.h" />
     <ClInclude Include="$(MSBuildThisFileDirectory)src\graphic\pipeline.h" />
     <ClInclude Include="$(MSBuildThisFileDirectory)src\graphic\texture.h" />
     <ClInclude Include="$(MSBuildThisFileDirectory)src\graphic\uniform_buffer.h" />

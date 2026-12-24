@@ -19,6 +19,7 @@
 #include "pch.h"
 #include "context.h"
 #include "d2/common.h"
+#include "half_float.h"
 #include "helpers.h"
 #include "modules/hd_cursor.h"
 #include "modules/hd_text.h"
@@ -809,27 +810,55 @@ void Context::setViewport(glm::ivec2 size, glm::ivec2 offset)
 	viewport_metrics = metrics;
 }
 
-void Context::pushVertex(const GlideVertex* vertex, glm::vec2 fix, glm::ivec2 offset)
+// Glide's textures are packed into tiles of an atlas this many texels wide and high.
+static constexpr float ATLAS_SIZE = 512.0f;
+
+static inline void writeVertex(Vertex& out, const GlideVertex& vertex, const VertexParams& params, glm::vec2 offset, glm::vec2 atlas_size)
+{
+	out.position = { toHalf(vertex.x - offset.x), toHalf(vertex.y - offset.y) };
+	// The texel is never negative, and only a signed integer converts in one instruction.
+	out.tex_coord = {
+		(float)(((int32_t)vertex.s >> params.tex_shift) + params.offsets.x) / atlas_size.x,
+		(float)(((int32_t)vertex.t >> params.tex_shift) + params.offsets.y) / atlas_size.y,
+	};
+	out.color1 = vertex.pargb;
+	out.color2 = params.color;
+	out.tex_ids = params.tex_ids;
+	out.flags = params.flags;
+}
+
+void Context::pushVertex(const GlideVertex* vertex, glm::ivec2 offset)
 {
 	if (m_vertices.count >= MAX_VERTICES - 4)
 		flushVertices();
 
-	m_vertices.ptr->position = {
-		glm::detail::toFloat16(vertex->x - (float)offset.x),
-		glm::detail::toFloat16(vertex->y - (float)offset.y),
-	};
-	m_vertices.ptr->tex_coord = {
-		((float)((uint32_t)vertex->s >> m_vertex_params.tex_shift) + (float)m_vertex_params.offsets.x) / (512.0f + fix.x),
-		((float)((uint32_t)vertex->t >> m_vertex_params.tex_shift) + (float)m_vertex_params.offsets.y) / (512.0f + fix.y),
-	};
-	m_vertices.ptr->color1 = vertex->pargb;
-	m_vertices.ptr->color2 = m_vertex_params.color;
-	m_vertices.ptr->tex_ids = m_vertex_params.tex_ids;
-	m_vertices.ptr->flags = m_vertex_params.flags;
+	writeVertex(*m_vertices.ptr, *vertex, m_vertex_params, offset, { ATLAS_SIZE, ATLAS_SIZE });
 
 	m_vertices.ptr++;
 	m_vertices.count++;
 	m_frame.vertex_count++;
+}
+
+void Context::pushQuad(const GlideVertex* const* strip, glm::ivec2 offset)
+{
+	if (m_vertices.count >= MAX_VERTICES - 4)
+		flushVertices();
+
+	// Draws the edges in from the neighbouring tiles of the atlas by a hair.
+	constexpr float near_edge = ATLAS_SIZE - 0.0001f;
+	constexpr float far_edge = ATLAS_SIZE + 0.0001f;
+
+	// A copy, which the compiler can tell the vertices written do not change.
+	const VertexParams params = m_vertex_params;
+	Vertex* const out = m_vertices.ptr;
+	writeVertex(out[0], *strip[0], params, offset, { near_edge, near_edge });
+	writeVertex(out[1], *strip[1], params, offset, { far_edge, near_edge });
+	writeVertex(out[2], *strip[3], params, offset, { far_edge, far_edge });
+	writeVertex(out[3], *strip[2], params, offset, { near_edge, far_edge });
+
+	m_vertices.ptr += 4;
+	m_vertices.count += 4;
+	m_frame.vertex_count += 4;
 }
 
 bool Context::pushFlatQuad(glm::vec2 pos, glm::vec2 size, uint32_t color)
@@ -852,7 +881,7 @@ bool Context::pushFlatQuad(glm::vec2 pos, glm::vec2 size, uint32_t color)
 	const glm::vec2 corners[4] = { { pos.x, pos.y }, { end.x, pos.y }, { end.x, end.y }, { pos.x, end.y } };
 
 	for (const auto& corner : corners) {
-		m_vertices.ptr->position = { glm::detail::toFloat16(corner.x), glm::detail::toFloat16(corner.y) };
+		m_vertices.ptr->position = { toHalf(corner.x), toHalf(corner.y) };
 		m_vertices.ptr->tex_coord = { 0.0f, 0.0f };
 		m_vertices.ptr->color1 = 0xFFFFFFFF;
 		m_vertices.ptr->color2 = color;
@@ -887,10 +916,10 @@ void Context::flushVertices()
 void Context::drawQuad(int8_t flag_x, int8_t flag_y, int16_t tex_id)
 {
 	static Vertex quad[4] = {
-		{ { glm::detail::toFloat16(-1.0f), glm::detail::toFloat16(-1.0f) }, { 0.0f, 0.0f } },
-		{ { glm::detail::toFloat16(+1.0f), glm::detail::toFloat16(-1.0f) }, { 1.0f, 0.0f } },
-		{ { glm::detail::toFloat16(+1.0f), glm::detail::toFloat16(+1.0f) }, { 1.0f, 1.0f } },
-		{ { glm::detail::toFloat16(-1.0f), glm::detail::toFloat16(+1.0f) }, { 0.0f, 1.0f } },
+		{ { toHalf(-1.0f), toHalf(-1.0f) }, { 0.0f, 0.0f } },
+		{ { toHalf(+1.0f), toHalf(-1.0f) }, { 1.0f, 0.0f } },
+		{ { toHalf(+1.0f), toHalf(+1.0f) }, { 1.0f, 1.0f } },
+		{ { toHalf(-1.0f), toHalf(+1.0f) }, { 0.0f, 1.0f } },
 	};
 	for (size_t i = 0; i < 4; i++) {
 		quad[i].tex_ids = { tex_id, 0 };
